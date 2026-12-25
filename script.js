@@ -1,304 +1,191 @@
  
 "use strict";
 
-// ==========================================
+// =============================================
 // J.A.R.V.I.S PERSONAL AI ASSISTANT
-// SMART BRAIN ENGINE
-// ==========================================
+// COMPLETE BRAIN ENGINE
+// =============================================
 
-// 1. DOM ELEMENTS
+// 1. CONFIGURATION
+const JARVIS = {
+  name: "J.A.R.V.I.S",
+  version: "3.0",
+  api: "/api/chat",
+  language: "en-IN",
+  voiceRate: 0.95,
+  voicePitch: 0.8,
+  maxMemory: 100
+};
+
+// 2. DOM ELEMENTS
 const chat = document.getElementById("chat");
 const input = document.getElementById("user-input");
 const sendBtn = document.getElementById("send-btn");
 const micBtn = document.getElementById("mic-btn");
 const statusText = document.getElementById("status");
 
-// 2. SYSTEM CONFIGURATION
-const JARVIS = {
-  name: "J.A.R.V.I.S",
-  version: "2.0",
-  language: "en-IN",
-  voiceRate: 0.95,
-  voicePitch: 0.8,
-  maxMemory: 30,
-  weatherRefreshMs: 5 * 60 * 1000
+// 3. STORAGE
+const loadData = (key, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
 };
 
-// 3. MEMORY ENGINE
-let conversationMemory = [];
-let savedMemories = [];
+let conversationMemory = loadData("jarvis_memory", []);
+let savedMemories = loadData("jarvis_saved_memories", []);
+let favoriteSongs = loadData("jarvis_favorite_songs", []);
+let favoritePlaylists = loadData("jarvis_favorite_playlists", []);
 
-function loadMemory() {
-  try {
-    conversationMemory = JSON.parse(
-      localStorage.getItem("jarvis_memory") || "[]"
-    );
+let settings = loadData("jarvis_settings", {
+  voice: "robot",
+  language: "auto",
+  mode: "simple",
+  speed: "normal",
+  autoSpeak: true
+});
 
-    if (!Array.isArray(conversationMemory)) {
-      conversationMemory = [];
-    }
-  } catch {
-    conversationMemory = [];
-  }
-
-  try {
-    savedMemories = JSON.parse(
-      localStorage.getItem("jarvis_saved_memories") || "[]"
-    );
-
-    if (!Array.isArray(savedMemories)) {
-      savedMemories = [];
-    }
-  } catch {
-    savedMemories = [];
-  }
+function saveData(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
 }
 
-function saveMemory() {
-  conversationMemory =
-    conversationMemory.slice(-JARVIS.maxMemory);
-
-  localStorage.setItem(
-    "jarvis_memory",
-    JSON.stringify(conversationMemory)
-  );
+function updateStatus(message) {
+  if (statusText) statusText.textContent = message;
 }
 
-function saveImportantMemory(value) {
-  const memory = value.trim();
-
-  if (!memory) return false;
-
-  if (
-    savedMemories.some(
-      item => item.toLowerCase() === memory.toLowerCase()
-    )
-  ) {
-    return false;
-  }
-
-  savedMemories.push(memory);
-
-  localStorage.setItem(
-    "jarvis_saved_memories",
-    JSON.stringify(savedMemories)
-  );
-
-  return true;
-}
-
-function forgetMemory(query) {
-  const search = query.trim().toLowerCase();
-
-  if (!search) {
-    savedMemories = [];
-  } else {
-    savedMemories = savedMemories.filter(
-      item => !item.toLowerCase().includes(search)
-    );
-  }
-
-  localStorage.setItem(
-    "jarvis_saved_memories",
-    JSON.stringify(savedMemories)
-  );
-}
-
-// 4. CHAT ENGINE
-function addMessage(sender, message) {
+// 4. CHAT DISPLAY
+function addMessage(message, sender = "jarvis") {
   if (!chat) return;
 
-  const paragraph = document.createElement("p");
-  paragraph.textContent = `${sender}: ${message}`;
-
-  chat.appendChild(paragraph);
+  const element = document.createElement("div");
+  element.className = sender === "user" ? "user-message" : "jarvis-message";
+  element.textContent = message;
+  chat.appendChild(element);
   chat.scrollTop = chat.scrollHeight;
 }
 
-// 5. STATUS ENGINE
-function updateStatus(message) {
-  if (statusText) {
-    statusText.textContent = message;
-  }
-}
-
-// 6. VOICE ENGINE
-function speak(message) {
-  if (!("speechSynthesis" in window)) return;
-
-  window.speechSynthesis.cancel();
-
-  const speech = new SpeechSynthesisUtterance(message);
-
-  speech.lang = JARVIS.language;
-  speech.rate = JARVIS.voiceRate;
-  speech.pitch = JARVIS.voicePitch;
-
-  window.speechSynthesis.speak(speech);
-}
-
-// 7. LIVE LOCATION AND WEATHER ENGINE
-let currentLocation = null;
-let currentWeather = null;
-let locationWatchId = null;
-let lastWeatherUpdate = 0;
-let weatherLoading = false;
-
-async function getWeather(lat, lon) {
-  const url =
-    `https://api.open-meteo.com/v1/forecast` +
-    `?latitude=${lat}&longitude=${lon}` +
-    `&current=temperature_2m,relative_humidity_2m,` +
-    `apparent_temperature,is_day,precipitation,` +
-    `weather_code,wind_speed_10m` +
-    `&timezone=auto`;
-
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error("Weather service unavailable");
+// 5. VOICE ENGINE
+function getVoiceLanguage(text) {
+  if (settings.language !== "auto") {
+    return settings.language;
   }
 
-  const data = await response.json();
+  if (/[\u0B00-\u0B7F]/.test(text)) return "or-IN";
+  if (/[\u0C00-\u0C7F]/.test(text)) return "te-IN";
+  if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
 
-  return data.current;
+  return "en-IN";
 }
 
-async function getLocationName(lat, lon) {
-  try {
-    const url =
-      `https://nominatim.openstreetmap.org/reverse` +
-      `?format=jsonv2&lat=${lat}&lon=${lon}`;
-
-    const response = await fetch(url);
-
-    if (!response.ok) return "Current GPS location";
-
-    const data = await response.json();
-
-    const address = data.address || {};
-
-    return (
-      address.city ||
-      address.town ||
-      address.village ||
-      address.county ||
-      address.state ||
-      "Current GPS location"
-    );
-  } catch {
-    return "Current GPS location";
-  }
-}
-
-function describeWeather(code) {
-  const conditions = {
-    0: "Clear sky",
-    1: "Mainly clear",
-    2: "Partly cloudy",
-    3: "Overcast",
-    45: "Fog",
-    48: "Depositing rime fog",
-    51: "Light drizzle",
-    53: "Moderate drizzle",
-    55: "Heavy drizzle",
-    61: "Slight rain",
-    63: "Moderate rain",
-    65: "Heavy rain",
-    71: "Slight snow",
-    73: "Moderate snow",
-    75: "Heavy snow",
-    80: "Rain showers",
-    81: "Moderate rain showers",
-    82: "Heavy rain showers",
-    95: "Thunderstorm",
-    96: "Thunderstorm with hail",
-    99: "Severe thunderstorm"
-  };
-
-  return conditions[code] || "Weather condition unavailable";
-}
-
-async function updateLiveWeather(lat, lon, force = false) {
-  if (weatherLoading) return;
-
-  const now = Date.now();
-
-  if (
-    !force &&
-    now - lastWeatherUpdate < JARVIS.weatherRefreshMs
-  ) {
+function speak(text) {
+  if (!settings.autoSpeak || !("speechSynthesis" in window)) {
     return;
   }
 
-  weatherLoading = true;
+  speechSynthesis.cancel();
 
-  try {
-    const weather = await getWeather(lat, lon);
+  const speech = new SpeechSynthesisUtterance(text);
+  speech.lang = getVoiceLanguage(text);
+  speech.rate = JARVIS.voiceRate;
+  speech.pitch = settings.voice === "child" ? 1.3 : 0.8;
 
-    currentWeather = {
-      temperature: weather.temperature_2m,
-      feelsLike: weather.apparent_temperature,
-      humidity: weather.relative_humidity_2m,
-      wind: weather.wind_speed_10m,
-      condition: describeWeather(weather.weather_code),
-      updatedAt: new Date().toISOString()
-    };
+  const voices = speechSynthesis.getVoices();
 
-    lastWeatherUpdate = now;
+  if (settings.voice !== "robot") {
+    const preferred = voices.find(v =>
+      v.lang.toLowerCase().startsWith(
+        speech.lang.split("-")[0].toLowerCase()
+      )
+    );
 
-    console.log("Live weather updated:", currentWeather);
-
-  } catch (error) {
-    console.error("Weather error:", error);
-  } finally {
-    weatherLoading = false;
+    if (preferred) speech.voice = preferred;
   }
+
+  speechSynthesis.speak(speech);
 }
+
+// 6. CONVERSATION MEMORY
+function saveConversation(user, assistant) {
+  conversationMemory.push({
+    user,
+    assistant,
+    date: new Date().toISOString()
+  });
+
+  conversationMemory = conversationMemory.slice(-JARVIS.maxMemory);
+  saveData("jarvis_memory", conversationMemory);
+}
+
+function rememberInformation(text) {
+  const item = text.trim();
+
+  if (!item) return "Please tell me what I should remember.";
+
+  savedMemories.push({
+    id: Date.now(),
+    text: item,
+    date: new Date().toISOString()
+  });
+
+  saveData("jarvis_saved_memories", savedMemories);
+  return "I have saved that information in your JARVIS memory.";
+}
+
+function forgetInformation(text) {
+  const query = text.trim().toLowerCase();
+
+  if (!query || query === "all") {
+    savedMemories = [];
+  } else {
+    const previousLength = savedMemories.length;
+
+    savedMemories = savedMemories.filter(
+      item => !item.text.toLowerCase().includes(query)
+    );
+
+    if (savedMemories.length === previousLength) {
+      return "I could not find that saved memory.";
+    }
+  }
+
+  saveData("jarvis_saved_memories", savedMemories);
+  return "The requested saved memory has been removed.";
+}
+
+// 7. LIVE GPS LOCATION
+let liveLocation = null;
+let liveWeather = null;
+let gpsWatcher = null;
 
 function startLiveLocation() {
   if (!navigator.geolocation) {
-    console.warn("GPS is not supported.");
+    updateStatus("GPS NOT SUPPORTED");
     return;
   }
 
-  updateStatus("LOCATION: REQUESTING GPS...");
+  if (gpsWatcher !== null) return;
 
-  locationWatchId = navigator.geolocation.watchPosition(
+  updateStatus("REQUESTING GPS PERMISSION");
+
+  gpsWatcher = navigator.geolocation.watchPosition(
     async position => {
-      const { latitude, longitude, accuracy } = position.coords;
-
-      const moved =
-        !currentLocation ||
-        Math.abs(currentLocation.latitude - latitude) > 0.001 ||
-        Math.abs(currentLocation.longitude - longitude) > 0.001;
-
-      currentLocation = {
-        latitude,
-        longitude,
-        accuracy,
+      liveLocation = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy,
         updatedAt: new Date().toISOString()
       };
 
-      if (moved || !currentWeather) {
-        updateStatus("LOCATION: UPDATING...");
+      saveData("jarvis_last_location", liveLocation);
 
-        currentLocation.name = await getLocationName(
-          latitude,
-          longitude
-        );
-
-        await updateLiveWeather(latitude, longitude, true);
-
-        updateStatus("SYSTEM ONLINE");
-      }
+      await getLiveWeather();
+      updateStatus("GPS ONLINE");
     },
-
     error => {
-      console.error("GPS error:", error.message);
-      updateStatus("GPS: PERMISSION OR SIGNAL ERROR");
+      updateStatus("LOCATION UNAVAILABLE");
+      console.warn("GPS error:", error.message);
     },
-
     {
       enableHighAccuracy: true,
       maximumAge: 30000,
@@ -307,256 +194,483 @@ function startLiveLocation() {
   );
 }
 
-function getWeatherReport() {
-  if (!currentLocation || !currentWeather) {
-    return "I don't have your current location and weather yet. Please allow GPS access.";
+// 8. LIVE WEATHER
+async function getLiveWeather() {
+  if (!liveLocation) return null;
+
+  try {
+    const { latitude, longitude } = liveLocation;
+
+    const url =
+      `https://api.open-meteo.com/v1/forecast` +
+      `?latitude=${latitude}` +
+      `&longitude=${longitude}` +
+      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+      `&timezone=auto`;
+
+    const response = await fetch(url);
+
+    if (!response.ok) throw new Error("Weather unavailable");
+
+    const data = await response.json();
+
+    liveWeather = {
+      temperature: data.current.temperature_2m,
+      feelsLike: data.current.apparent_temperature,
+      humidity: data.current.relative_humidity_2m,
+      windSpeed: data.current.wind_speed_10m,
+      weatherCode: data.current.weather_code,
+      time: data.current.time
+    };
+
+    return liveWeather;
+  } catch (error) {
+    console.error("Weather error:", error);
+    return null;
   }
-
-  const w = currentWeather;
-
-  return (
-    `Your current location is ${currentLocation.name}. ` +
-    `Temperature is ${w.temperature} degrees Celsius. ` +
-    `Feels like ${w.feelsLike} degrees. ` +
-    `Weather is ${w.condition}. ` +
-    `Humidity is ${w.humidity} percent. ` +
-    `Wind speed is ${w.wind} kilometres per hour.`
-  );
 }
 
-// 8. SMART PERSONAL MEMORY COMMANDS
-function handleMemoryCommand(message) {
-  const text = message.trim();
+function getWeatherDescription(code) {
+  if (code === 0) return "Clear sky";
+  if ([1, 2, 3].includes(code)) return "Cloudy";
+  if ([45, 48].includes(code)) return "Foggy";
+  if ([51, 53, 55, 61, 63, 65].includes(code)) return "Rain";
+  if ([71, 73, 75, 77].includes(code)) return "Snow";
+  if ([80, 81, 82].includes(code)) return "Rain showers";
+  if ([95, 96, 99].includes(code)) return "Thunderstorm";
+  return "Weather information available";
+}
 
-  const rememberMatch = text.match(
-    /^(?:jarvis[, ]*)?(?:remember that|remember|save this|yaad rakhna|yaad rakho)\s*(?:that\s*)?(.+)$/i
-  );
+// 9. TIME AND DATE TOOLS
+function getTime() {
+  return new Date().toLocaleTimeString("en-IN", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata"
+  });
+}
 
-  if (rememberMatch) {
-    const value = rememberMatch[1].trim();
+function getDate() {
+  return new Date().toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Kolkata"
+  });
+}
 
-    if (saveImportantMemory(value)) {
-      return "Understood. I'll remember that.";
-    }
+// 10. MUSIC ENGINE
+let currentAudio = null;
+let localMusicFiles = [];
 
-    return "I already have that information saved.";
+const musicInput = document.createElement("input");
+musicInput.type = "file";
+musicInput.accept = "audio/*";
+musicInput.multiple = true;
+musicInput.hidden = true;
+document.body.appendChild(musicInput);
+
+musicInput.addEventListener("change", () => {
+  localMusicFiles = Array.from(musicInput.files || []);
+
+  if (!localMusicFiles.length) return;
+
+  const names = localMusicFiles.map(file => file.name);
+
+  favoriteSongs = [
+    ...favoriteSongs,
+    ...names.filter(name => !favoriteSongs.includes(name))
+  ];
+
+  saveData("jarvis_favorite_songs", favoriteSongs);
+
+  playLocalSong(0);
+});
+
+function playLocalSong(index = 0) {
+  if (!localMusicFiles.length) {
+    musicInput.click();
+    return "Select your local music files to start playing.";
   }
 
-  const forgetAll = /^(?:jarvis[, ]*)?(?:forget everything|forget all memories|sab kuch bhool jao|saari memories bhool jao)$/i;
+  const file = localMusicFiles[index];
 
-  if (forgetAll.test(text)) {
-    forgetMemory("");
-    return "All saved personal memories have been cleared.";
+  if (!file) return "Song not found.";
+
+  if (currentAudio) {
+    currentAudio.pause();
+    URL.revokeObjectURL(currentAudio.src);
   }
 
-  const forgetMatch = text.match(
-    /^(?:jarvis[, ]*)?(?:forget that|forget|remove memory|bhool jao|bhool jana)\s*(.*)$/i
+  currentAudio = new Audio(URL.createObjectURL(file));
+  currentAudio.play().catch(error => {
+    console.error("Playback error:", error);
+  });
+
+  return "Playing " + file.name;
+}
+
+function openSpotify(query) {
+  const search = encodeURIComponent(query || "");
+  window.open(
+    "https://open.spotify.com/search/" + search,
+    "_blank"
   );
 
-  if (forgetMatch) {
-    const query = forgetMatch[1].trim();
+  return "Opening Spotify search for " + query;
+}
 
-    if (!query) {
-      return "Please tell me which memory I should forget.";
+async function handleMusicCommand(text) {
+  const command = text.trim();
+  const lower = command.toLowerCase();
+
+  if (!/\b(play|pause|stop|resume|music|song|playlist|spotify|favorite|favourite|next)\b/i.test(lower)) {
+    return null;
+  }
+
+  if (/\b(pause|stop)\b/.test(lower)) {
+    if (currentAudio) currentAudio.pause();
+    return "Music paused.";
+  }
+
+  if (/\b(resume|continue)\b/.test(lower) && currentAudio) {
+    await currentAudio.play();
+    return "Music resumed.";
+  }
+
+  if (/\b(favorites|favourites|favorite songs|favourite songs)\b/.test(lower)) {
+    return favoriteSongs.length
+      ? "Your saved favorite songs are: " + favoriteSongs.join(", ")
+      : "No favorite songs saved yet.";
+  }
+
+  if (lower.includes("spotify")) {
+    const query = command.replace(/spotify/ig, "")
+      .replace(/\b(play|music|song)\b/ig, "").trim();
+
+    return openSpotify(query || "music");
+  }
+
+  if (lower.includes("local music") || lower.includes("phone music")) {
+    musicInput.click();
+    return "Choose music files from your phone.";
+  }
+
+  if (lower.includes("playlist")) {
+    return favoritePlaylists.length
+      ? "Your playlists are: " + favoritePlaylists.join(", ")
+      : "No playlists have been saved yet.";
+  }
+
+  if (lower.includes("add favorite") || lower.includes("add favourite")) {
+    const name = command.replace(/add favou?rite/ig, "").trim();
+
+    if (name) {
+      favoriteSongs.push(name);
+      saveData("jarvis_favorite_songs", favoriteSongs);
+      return name + " added to your favorites.";
     }
+  }
 
-    const before = savedMemories.length;
+  if (lower.includes("play")) {
+    if (localMusicFiles.length) return playLocalSong(0);
 
-    forgetMemory(query);
-
-    return savedMemories.length < before
-      ? "Understood. I've removed the matching saved memory."
-      : "I couldn't find that saved memory.";
+    musicInput.click();
+    return "Select a local song, or say play Spotify followed by a song name.";
   }
 
   return null;
 }
 
-// 9. AI BRAIN CONNECTION
-async function askJarvis(message) {
-  updateStatus("BRAIN: PROCESSING...");
+// 11. NORMAL TOOLS
+async function handleTools(text) {
+  const command = text.toLowerCase();
 
+  if (/\b(time|current time)\b/.test(command)) {
+    return "The current time is " + getTime();
+  }
+
+  if (/\b(date|today's date|today date)\b/.test(command)) {
+    return "Today is " + getDate();
+  }
+
+  if (/\b(weather|temperature)\b/.test(command)) {
+    if (!liveWeather) await getLiveWeather();
+
+    if (!liveWeather) {
+      return "Please allow GPS access so I can check your local weather.";
+    }
+
+    return `Current temperature is ${liveWeather.temperature} degrees Celsius.
+Feels like ${liveWeather.feelsLike} degrees.
+Humidity is ${liveWeather.humidity} percent.
+Wind speed is ${liveWeather.windSpeed} kilometers per hour.
+Conditions: ${getWeatherDescription(liveWeather.weatherCode)}.`;
+  }
+
+  if (/\b(location|where am i|my location)\b/.test(command)) {
+    if (!liveLocation) {
+      return "Your GPS location is not available. Please allow location permission.";
+    }
+
+    return `Your current GPS coordinates are latitude ${liveLocation.latitude} and longitude ${liveLocation.longitude}.`;
+  }
+
+  if (command.includes("battery")) {
+    if ("getBattery" in navigator) {
+      try {
+        const battery = await navigator.getBattery();
+        return `Battery level is ${Math.round(battery.level * 100)} percent.`;
+      } catch {}
+    }
+
+    return "Battery information is not supported on this device.";
+  }
+
+  return null;
+}
+
+// 12. AI BRAIN
+async function callGemini(message, image = null, mimeType = null) {
   try {
-    const response = await fetch("/api/chat", {
-      method: "POST",
+    updateStatus("BRAIN: PROCESSING");
 
+    const response = await fetch(JARVIS.api, {
+      method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
-
       body: JSON.stringify({
         message,
-        history: conversationMemory,
+        image,
+        mimeType,
+        conversationMemory,
         savedMemories,
-        liveLocation: currentLocation,
-        liveWeather: currentWeather
+        liveLocation,
+        liveWeather,
+        settings,
+        mode: settings.mode,
+        speed: settings.speed
       })
     });
 
     if (!response.ok) {
-      throw new Error(`Server error: ${response.status}`);
+      throw new Error("AI server error: " + response.status);
     }
 
     const data = await response.json();
 
-    if (!data.reply) {
-      throw new Error("Invalid AI response");
-    }
-
-    addMessage("J.A.R.V.I.S", data.reply);
-
-    conversationMemory.push(
-      { role: "user", content: message },
-      { role: "assistant", content: data.reply }
-    );
-
-    saveMemory();
-    speak(data.reply);
+    return data.reply || data.response || data.message ||
+      "I received an empty response from the AI server.";
 
   } catch (error) {
-    console.error("JARVIS Brain Error:", error);
+    console.error("JARVIS AI:", error);
 
-    addMessage(
-      "SYSTEM",
-      "AI connection unavailable. Please check backend setup."
-    );
-  } finally {
-    updateStatus("SYSTEM ONLINE");
+    return "I cannot connect to my AI server right now. Please check your backend and try again.";
   }
 }
 
-// 10. MESSAGE PROCESSING
-async function sendMessage() {
-  if (!input) return;
+// 13. MAIN COMMAND ENGINE
+async function execute(displayText) {
+  const text = displayText.trim();
 
-  const message = input.value.trim();
+  if (!text) return;
 
-  if (!message) return;
-
-  addMessage("YOU", message);
+  addMessage(text, "user");
   input.value = "";
 
-  // Personal memory commands
-  const memoryReply = handleMemoryCommand(message);
+  updateStatus("BRAIN: THINKING");
 
-  if (memoryReply !== null) {
-    addMessage("J.A.R.V.I.S", memoryReply);
-    speak(memoryReply);
-    return;
+  let reply = null;
+  const lower = text.toLowerCase();
+
+  // MEMORY COMMANDS
+  const rememberMatch = text.match(
+    /^(?:remember|save this|remember that)\s+(.+)/i
+  );
+
+  const forgetMatch = text.match(
+    /^(?:forget|delete memory|remove memory)\s+(.+)/i
+  );
+
+  if (rememberMatch) {
+    reply = rememberInformation(rememberMatch[1]);
   }
 
-  // Direct weather commands
-  if (
-    /\b(weather|temperature|forecast|humidity)\b/i.test(message) ||
-    /mausam|tapman/i.test(message)
-  ) {
-    if (!currentWeather) {
-      if (currentLocation) {
-        await updateLiveWeather(
-          currentLocation.latitude,
-          currentLocation.longitude,
-          true
-        );
-      }
-    }
-
-    const report = getWeatherReport();
-
-    addMessage("J.A.R.V.I.S", report);
-    speak(report);
-    return;
+  else if (forgetMatch) {
+    reply = forgetInformation(forgetMatch[1]);
   }
 
-  await askJarvis(message);
+  else if (/\b(show|list)\s+(my\s+)?memories\b/i.test(lower)) {
+    reply = savedMemories.length
+      ? savedMemories.map(m => m.text).join("\n")
+      : "You have no saved memories.";
+  }
+
+  // SETTINGS COMMANDS
+  else if (lower.includes("advanced mode")) {
+    settings.mode = "advanced";
+    saveData("jarvis_settings", settings);
+    reply = "Advanced mode activated.";
+  }
+
+  else if (lower.includes("simple mode")) {
+    settings.mode = "simple";
+    saveData("jarvis_settings", settings);
+    reply = "Simple mode activated.";
+  }
+
+  else if (lower.includes("fast mode")) {
+    settings.speed = "fast";
+    saveData("jarvis_settings", settings);
+    reply = "Fast mode activated.";
+  }
+
+  else if (lower.includes("normal mode")) {
+    settings.speed = "normal";
+    saveData("jarvis_settings", settings);
+    reply = "Normal mode activated.";
+  }
+
+  else if (lower.includes("robot voice")) {
+    settings.voice = "robot";
+    saveData("jarvis_settings", settings);
+    reply = "AI Robot voice selected.";
+  }
+
+  else if (lower.includes("male voice")) {
+    settings.voice = "male";
+    saveData("jarvis_settings", settings);
+    reply = "Male voice selected, if supported by your device.";
+  }
+
+  else if (lower.includes("female voice")) {
+    settings.voice = "female";
+    saveData("jarvis_settings", settings);
+    reply = "Female voice selected, if supported by your device.";
+  }
+
+  else if (lower.includes("child voice")) {
+    settings.voice = "child";
+    saveData("jarvis_settings", settings);
+    reply = "Child-style voice selected.";
+  }
+
+  else if (lower.includes("stop speaking")) {
+    settings.autoSpeak = false;
+    saveData("jarvis_settings", settings);
+    speechSynthesis.cancel();
+    reply = "Voice output disabled.";
+  }
+
+  else if (lower.includes("start speaking")) {
+    settings.autoSpeak = true;
+    saveData("jarvis_settings", settings);
+    reply = "Voice output enabled.";
+  }
+
+  // MUSIC FIRST
+  if (reply === null) {
+    reply = await handleMusicCommand(text);
+  }
+
+  // NORMAL TOOLS SECOND
+  if (reply === null) {
+    reply = await handleTools(text);
+  }
+
+  // GEMINI LAST
+  if (reply === null) {
+    reply = await callGemini(text);
+  }
+
+  addMessage(reply, "jarvis");
+  saveConversation(text, reply);
+  speak(reply);
+
+  updateStatus("J.A.R.V.I.S ONLINE");
+
+  return reply;
 }
 
-// 11. BUTTON CONTROLS
+// 14. VOICE RECOGNITION
+const SpeechRecognition =
+  window.SpeechRecognition || window.webkitSpeechRecognition;
+
+let recognition = null;
+
+if (SpeechRecognition) {
+  recognition = new SpeechRecognition();
+  recognition.continuous = false;
+  recognition.interimResults = false;
+  recognition.lang = "en-IN";
+
+  recognition.onstart = () => {
+    updateStatus("LISTENING...");
+  };
+
+  recognition.onresult = event => {
+    const spokenText = event.results[0][0].transcript;
+
+    if (input) input.value = spokenText;
+
+    execute(spokenText);
+  };
+
+  recognition.onerror = event => {
+    updateStatus("VOICE ERROR: " + event.error);
+  };
+
+  recognition.onend = () => {
+    updateStatus("J.A.R.V.I.S ONLINE");
+  };
+}
+
+// 15. BUTTON EVENTS
 if (sendBtn) {
-  sendBtn.addEventListener("click", sendMessage);
+  sendBtn.addEventListener("click", () => {
+    execute(input.value);
+  });
 }
 
 if (input) {
   input.addEventListener("keydown", event => {
-    if (event.key === "Enter") {
-      sendMessage();
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      execute(input.value);
     }
   });
 }
 
-// 12. VOICE RECOGNITION ENGINE
-const SpeechRecognition =
-  window.SpeechRecognition ||
-  window.webkitSpeechRecognition;
-
-if (SpeechRecognition && micBtn) {
-  const recognition = new SpeechRecognition();
-
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.lang = JARVIS.language;
-
+if (micBtn) {
   micBtn.addEventListener("click", () => {
-    try {
-      updateStatus("LISTENING...");
+    if (recognition) {
+      recognition.lang = settings.language === "auto"
+        ? "en-IN"
+        : settings.language;
+
       recognition.start();
-    } catch (error) {
-      console.log("Microphone:", error);
-    }
-  });
-
-  recognition.onresult = event => {
-    const spokenMessage =
-      event.results[0][0].transcript;
-
-    if (!input) return;
-
-    input.value = spokenMessage;
-    sendMessage();
-  };
-
-  recognition.onerror = event => {
-    updateStatus("VOICE ERROR");
-    console.error(event.error);
-  };
-
-  recognition.onend = () => {
-    if (statusText?.textContent === "LISTENING...") {
-      updateStatus("SYSTEM ONLINE");
-    }
-  };
-
-} else if (micBtn) {
-  micBtn.disabled = true;
-}
-
-// 13. RESTORE CONVERSATION
-function restoreConversation() {
-  conversationMemory.forEach(item => {
-    if (item.role === "user") {
-      addMessage("YOU", item.content);
-    }
-
-    if (item.role === "assistant") {
-      addMessage("J.A.R.V.I.S", item.content);
+    } else {
+      updateStatus("VOICE RECOGNITION NOT SUPPORTED");
     }
   });
 }
 
-// 14. INITIALIZE JARVIS
+// 16. INITIALIZATION
 function initializeJarvis() {
-  loadMemory();
-  restoreConversation();
+  updateStatus("J.A.R.V.I.S ONLINE");
 
-  updateStatus("SYSTEM ONLINE");
+  if ("speechSynthesis" in window) {
+    speechSynthesis.getVoices();
+  }
 
-  // Start live GPS tracking
   startLiveLocation();
 
   console.log(
-    `${JARVIS.name} Brain Engine Initialized.`
+    `${JARVIS.name} Version ${JARVIS.version} initialized.`
   );
-
-  console.log("Saved personal memories:", savedMemories);
 }
 
 initializeJarvis();
